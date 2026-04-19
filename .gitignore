@@ -1,0 +1,11 @@
+node_modules/
+.next/
+.next-dev-corrupted/
+.next-mixed-cache-*/
+
+.env.local
+.env*.local
+
+*.log
+*.tsbuildinfo
+.DS_Store
