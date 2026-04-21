@@ -1,19 +1,18 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { CURRENT_USER, TEAM_MEMBERS, type TimelineStep } from "@/lib/timeline";
-
-type SelectedTask = {
-  stepIndex: number;
-  assignee: string;
-  taskLabel: string;
-};
+import {
+  CURRENT_USER,
+  TEAM_MEMBERS,
+  type SelectedTimelineTask,
+  type TimelineStep,
+} from "@/lib/timeline";
 
 type TimelineOverviewProps = {
   steps: TimelineStep[];
   isAdjustMode?: boolean;
-  selectedTask?: SelectedTask | null;
-  onSelectMyTask?: (selection: SelectedTask) => void;
+  selectedTask?: SelectedTimelineTask | null;
+  onSelectMyTask?: (selection: SelectedTimelineTask) => void;
 };
 
 export function TimelineOverview({
@@ -94,8 +93,8 @@ export function TimelineOverview({
                       const isSelectedTask =
                         isMyTask &&
                         selectedTask?.stepIndex === index &&
-                        selectedTask.assignee === task.assignee &&
-                        selectedTask.taskLabel === task.taskLabel;
+                        selectedTask.assignee_name === task.assignee &&
+                        selectedTask.title === task.taskLabel;
 
                       const rowClassName = [
                         "flex w-full items-center gap-3 text-sm text-[#0d0d12]",
@@ -113,27 +112,45 @@ export function TimelineOverview({
                           <span className={isMyTask ? "font-semibold" : ""}>
                             {task.taskLabel}
                           </span>
+                          {task.dueLabel ? (
+                            <span className="text-xs text-[#737d8f]">
+                              {task.dueLabel}
+                            </span>
+                          ) : null}
                         </>
                       );
 
                       return isAdjustMode && isMyTask ? (
                         <button
-                          key={`${step.title}-${task.assignee}-task`}
+                          key={`${step.title}-${task.sourceTask?.id ?? `${task.assignee}-${task.taskLabel}`}`}
                           type="button"
-                          onClick={() =>
-                            onSelectMyTask?.({
-                              stepIndex: index,
-                              assignee: task.assignee,
-                              taskLabel: task.taskLabel,
-                            })
-                          }
+                          onClick={() => {
+                            const sourceTask = task.sourceTask;
+                            const selection: SelectedTimelineTask = sourceTask
+                              ? {
+                                  ...sourceTask,
+                                  stepIndex: index,
+                                }
+                              : {
+                                  id: -1,
+                                  project_id: -1,
+                                  phase_id: -1,
+                                  assignee_id: null,
+                                  assignee_name: task.assignee,
+                                  title: task.taskLabel,
+                                  due_date: null,
+                                  stepIndex: index,
+                                };
+
+                            onSelectMyTask?.(selection);
+                          }}
                           className={rowClassName}
                         >
                           {rowContent}
                         </button>
                       ) : (
                         <div
-                          key={`${step.title}-${task.assignee}-task`}
+                          key={`${step.title}-${task.sourceTask?.id ?? `${task.assignee}-${task.taskLabel}`}`}
                           className={rowClassName}
                         >
                           {rowContent}

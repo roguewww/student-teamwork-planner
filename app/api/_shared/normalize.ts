@@ -67,6 +67,26 @@ export function normalizeAdjustSuggestionResponse(
 ): AdjustSuggestionResponse {
   const record =
     typeof value === "object" && value ? (value as Record<string, unknown>) : {};
+  const rawAffected = Array.isArray(record.affectedTeammates)
+    ? record.affectedTeammates
+    : [];
+  const affectedTeammates = rawAffected
+    .filter((name): name is string => typeof name === "string")
+    .map((name) => name.trim())
+    .filter(Boolean);
+  const rawCoordinationNote =
+    typeof record.coordinationNote === "string" ? record.coordinationNote : "";
+  const rawAssigneeNote =
+    typeof record.assigneeNote === "string" ? record.assigneeNote : "";
+  const candidateNote = (rawCoordinationNote || rawAssigneeNote).trim();
+  const isVagueCandidate =
+    /another teammate|someone else|a teammate/i.test(candidateNote);
+  const coordinationNote =
+    candidateNote && !isVagueCandidate
+      ? candidateNote
+      : affectedTeammates.length > 0
+        ? `Please coordinate with ${affectedTeammates.join(", ")} before reassigning this task.`
+        : candidateNote || "No named teammate is currently assigned to this target task.";
 
   return {
     suggestionTitle:
@@ -77,10 +97,9 @@ export function normalizeAdjustSuggestionResponse(
       typeof record.suggestionBody === "string" && record.suggestionBody.trim()
         ? record.suggestionBody.trim()
         : "You might consider adjusting this task allocation.",
-    assigneeNote:
-      typeof record.assigneeNote === "string" && record.assigneeNote.trim()
-        ? record.assigneeNote.trim()
-        : "Another teammate is currently assigned to this task.",
+    coordinationNote,
+    affectedTeammates,
+    assigneeNote: coordinationNote,
     adjustedTimeline: normalizeTimelineResponse(record.adjustedTimeline),
   };
 }

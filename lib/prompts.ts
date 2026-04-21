@@ -1,25 +1,25 @@
-import { TEAM_MEMBERS, type TimelineResponse } from "@/lib/timeline";
-
-function summarizeTimelineForPrompt(timeline: TimelineResponse) {
-  return timeline.steps
-    .map((step, index) => {
-      const taskSummary = step.tasks
-        .map((task) => `${task.assignee}: ${task.taskLabel}`)
-        .join("; ");
-
-      return `Step ${index}:
-title=${step.title}
-dueLabel=${step.dueLabel}
-description=${step.description}
-tasks=${taskSummary}`;
-    })
-    .join("\n\n");
-}
+import { TEAM_MEMBERS } from "@/lib/timeline";
+import type { TeamMember } from "@/lib/team-members";
 
 export function buildGenerateTimelinePrompt(
   assignment: string,
-  teamSize: number
+  selectedMembers: TeamMember[],
+  projectDueDate?: string | null,
 ) {
+  const dueDateHint = projectDueDate
+    ? `Project-level deadline (projects.due_date): ${projectDueDate}`
+    : "Project-level deadline (projects.due_date): not provided";
+  const teamMembers =
+    selectedMembers.length > 0
+      ? selectedMembers
+      : TEAM_MEMBERS.map((name, index) => ({
+          id: index + 1,
+          name,
+          email: `${name.toLowerCase()}@example.com`,
+        }));
+  const teamMemberNames = teamMembers.map((member) => member.name);
+  const selectedMembersJson = JSON.stringify(teamMembers, null, 2);
+
   return {
     system: `You are an AI planner for a college group project app.
 
@@ -49,12 +49,12 @@ Rules:
 - Create exactly 3 steps
 - Use specific project phases
 - Keep title, description, and taskLabel short and UI-friendly
-- Use only these teammate names: ${TEAM_MEMBERS.join(", ")}
+- Use only these teammate names: ${teamMemberNames.join(", ")}
 - Each taskLabel must be concrete and assignable to one person
 - Do not give multiple teammates the same task unless the assignment clearly requires identical work
 - Do not force every step to include all teammates
 - Include only the teammates needed for that phase
-- Use all ${teamSize} teammates across the full plan
+- Use all ${teamMembers.length} teammates across the full plan when possible
 - Ensure core graded work is fairly distributed across teammates across the full plan
 - If a phase is the main graded or intellectually important phase, multiple teammates should meaningfully contribute there
 - Support phases may involve fewer teammates
@@ -66,123 +66,117 @@ Rules:
 - If a duration is given, space deadlines reasonably evenly across the full timeline
 - Keep the final deadline close to the end of the assignment duration
 - Avoid clustering deadlines too early unless the assignment clearly requires it
+- If a project-level due date is provided, anchor the final step deadline close to that date
+- The current team members are provided in the user prompt
+- Assign tasks only to the provided team members
+- Do not invent additional names
+- Try to keep workload reasonably balanced across members
 
 Output only one JSON object with valid syntax.`,
     user: `Assignment:
 ${assignment}
 
 Team size:
-${teamSize}
+${teamMembers.length}
 
-Teammate names:
-${TEAM_MEMBERS.join(", ")}
+${dueDateHint}
+
+The current team members are:
+${selectedMembersJson}
+
+When generating tasks and assignments:
+- assign tasks only to these team members
+- do not invent additional names
+- try to keep workload reasonably balanced across members
 
 Generate the timeline JSON now.`,
   };
 }
 
 export function buildAdjustSuggestionPrompt(input: {
-  feedback: string;
-  selectedAssignee: string;
-  selectedTaskLabel: string;
-  selectedStepIndex: number;
-  timeline: TimelineResponse;
-  teamSize: number;
+  projectId: number;
+  userIntent: string;
+  selectedTask: Record<string, unknown>;
+  allTasks: Array<Record<string, unknown>>;
+  allUsers: Array<Record<string, unknown>>;
 }) {
-  const timelineSummary = summarizeTimelineForPrompt(input.timeline);
+  const userPrompt = `Given the following project context, suggest the best task adjustment plan.
 
-  return {
-    system: `You are an AI task negotiation assistant for a college group project app.
+Project ID:
+${input.projectId}
 
-The user wants to adjust one teammate's task. Your job is to propose one concrete reassignment suggestion and produce an updated timeline.
+User intent:
+${input.userIntent}
 
-Return valid JSON only.
+Currently selected task:
+${JSON.stringify(input.selectedTask, null, 2)}
 
-Output shape:
+All tasks:
+${JSON.stringify(input.allTasks, null, 2)}
+
+All users:
+${JSON.stringify(input.allUsers, null, 2)}
+
+Choose a strategy:
+- "swap"
+- "share"
+- "reallocate"
+- "keep"
+
+Return JSON in this exact format:
+
 {
-  "suggestionTitle": "AI Suggestion:",
-  "suggestionBody": "one short suggestion about what task the selected teammate could switch to",
-  "coordinationNote": "one short note naming the teammate or teammates involved in the reassignment",
-  "affectedTeammates": ["teammate name"],
-  "adjustedTimeline": {
-    "title": "Generated Timeline",
-    "steps": [
-      {
-        "title": "phase title",
-        "description": "short phase summary",
-        "dueLabel": "Deadline: Apr/ 5, 2026",
-        "tasks": [
-          {
-            "assignee": "teammate name",
-            "taskLabel": "one concrete assignable task"
-          }
-        ]
-      }
-    ]
-  }
+  "type": "swap" | "share" | "reallocate" | "keep",
+  "summary": "short summary",
+  "reasoning": "why this is a good adjustment",
+  "involvedPeople": ["name"],
+  "involvedTaskIds": [1],
+  "involvedTaskTitles": ["title"],
+  "suggestedTargetTaskId": 1,
+  "suggestedTargetTaskTitle": "title",
+  "suggestedTargetUser": "name",
+  "message": "negotiation message",
+  "confidence": 0.0
 }
 
 Rules:
-- Keep all text short and UI-friendly
-- Use only these teammate names: ${TEAM_MEMBERS.join(", ")}
-- Keep the same number of steps
-- Prefer changing only the selected teammate task in the selected step
-- Keep unrelated steps stable
-- Keep dueLabel stable unless the user explicitly asks for timeline changes
-- Keep assignee names unchanged
-- Keep each assignee appearing at most once per step
+- Do NOT generate timeline
+- Do NOT create fake phases
+- Only use provided tasks and users
+- The "message" field must be 1-2 sentences max
+- The "message" field must be platform voice, second-person ("you"), slightly conversational, and friendly but not casual
+- Do not use first-person words like "I" or "we"
+- Do not use pronouns like "them", "him", or "her" when referring to a specific teammate
+- Do not narrate as a user (e.g., "Bob would like...")
+- The "message" must include:
+  - suggested action
+  - suggested target task name
+  - current assignee of that target task
+- End the "message" with a gentle question
+- Preferred style:
+  "You might consider switching to 'Task Name'. Alex is currently assigned to this task—would you like to switch with Alex?"`;
 
-Suggestion Rules:
-- suggestionBody must clearly say what task the selected teammate could switch to
-- coordinationNote must explicitly name the teammate or teammates currently involved in that task
-- Never use vague phrases like "another teammate", "someone else", or "a teammate" if the current timeline contains a specific assignee
-- If the selected teammate wants a task already assigned to another teammate, explicitly say who they would need to switch with
-- If the reassignment affects multiple related tasks, explicitly name all affected teammates
-- If the target task is unassigned, explicitly say that no teammate is currently assigned
-- Make the suggestion sound like a real team negotiation, not a generic instruction
+  return {
+    system: `You are an AI negotiation planner inside a student teamwork planning system.
 
-Fairness Rules:
-- Preserve fair access to core graded work across the full plan
-- Do not move all high-value work onto one person
-- If reducing workload, keep the selected teammate involved in a smaller but still meaningful version of the core work when reasonable
-- Prefer shifting the task toward review, synthesis, coordination, or a lighter subtask instead of removing contribution entirely
+Your job is to help a student adjust task assignments based on:
+- the student's natural language intent
+- the currently selected task
+- the current project task distribution
+- the current team members
 
-Output Rules:
-- The JSON must be syntactically valid
-- Use double quotes for every JSON string
-- Do not add trailing commas
-- Do not add comments
-- Do not wrap the JSON in markdown fences
-- Do not include any text outside the JSON`,
-    user: `Selected step index:
-${input.selectedStepIndex}
+Rules:
+1. Do NOT generate a new timeline.
+2. Do NOT invent new phases.
+3. Do NOT rewrite the project plan.
+4. Only use the provided tasks and users.
+5. Suggest a negotiation plan, not a final change.
+6. Identify people involved.
+7. Identify tasks involved.
+8. Suggest realistic actions.
+9. Do not invent new data.
 
-Selected assignee:
-${input.selectedAssignee}
-
-Current selected task:
-${input.selectedTaskLabel}
-
-User feedback:
-${input.feedback}
-
-Team size:
-${input.teamSize}
-
-Allowed teammate names:
-${TEAM_MEMBERS.join(", ")}
-
-Current timeline summary:
-${timelineSummary}
-
-Generate the suggestion JSON now.
-
-The suggestion must make these points explicit:
-- what task ${input.selectedAssignee} could move to
-- who is currently assigned to that task
-- who ${input.selectedAssignee} would need to switch or coordinate with
-- if multiple people are affected, name each one explicitly
-
-Change only what is necessary for the selected assignee's task.`,
+Return JSON only.`,
+    user: userPrompt,
   };
 }

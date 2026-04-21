@@ -1,20 +1,18 @@
 "use client";
 
 import { useState } from "react";
-import type { AdjustSuggestionResponse, TimelineStep } from "@/lib/timeline";
+import type {
+  AdjustSuggestionResponse,
+  SelectedTimelineTask,
+  TimelineStep,
+} from "@/lib/timeline";
 import { TimelineOverview } from "@/components/timeline-overview";
-
-type SelectedTask = {
-  stepIndex: number;
-  assignee: string;
-  taskLabel: string;
-};
 
 type TimelinePreviewProps = {
   title: string;
   steps: TimelineStep[];
   isAdjustMode: boolean;
-  selectedTask: SelectedTask | null;
+  selectedTask: SelectedTimelineTask | null;
   isSubmittingAdjustment: boolean;
   adjustError: string;
   suggestion: AdjustSuggestionResponse | null;
@@ -24,7 +22,7 @@ type TimelinePreviewProps = {
   }>;
   onOpenAdjust: () => void;
   onCancelAdjust: () => void;
-  onSelectTask: (selection: SelectedTask) => void;
+  onSelectTask: (selection: SelectedTimelineTask) => void;
   onSubmitAdjustment: (feedback: string) => Promise<void>;
   onApplySuggestion: () => void;
   onModifySuggestion: () => void;
@@ -90,7 +88,7 @@ export function TimelinePreview({
               <div className="flex flex-col gap-[15px]">
                 {selectedTask ? (
                   <p className="pt-4 text-sm text-[#0d0d12]">
-                    Adjusting: {selectedTask.taskLabel}
+                    Adjusting: {selectedTask.title}
                   </p>
                 ) : null}
 
@@ -177,7 +175,6 @@ export function TimelinePreview({
 
             <div className="mt-6 flex flex-col gap-4 text-sm leading-5 text-[#0d0d12]">
               <p className="max-w-[320px]">{suggestion.suggestionBody}</p>
-              <p>{suggestion.assigneeNote}</p>
             </div>
 
             <div className="mt-6 flex justify-end gap-4">

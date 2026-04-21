@@ -5,24 +5,73 @@ import { AssignmentForm } from "@/components/assignment-form";
 import { ProjectSidebar } from "@/components/project-sidebar";
 import { RightActionNav } from "@/components/right-action-nav";
 import { TimelinePreview } from "@/components/timeline-preview";
-import type { AdjustSuggestionResponse, TimelineResponse } from "@/lib/timeline";
+import { fetchProjectTimelineFromSupabase } from "@/lib/supabase/timeline-query";
+import {
+  DEFAULT_SELECTED_MEMBERS,
+  type TeamMember,
+} from "@/lib/team-members";
+import type {
+  AdjustSuggestionResponse,
+  SelectedTimelineTask,
+  TimelineDbContext,
+  TimelineResponse,
+} from "@/lib/timeline";
 
-type SelectedTask = {
-  stepIndex: number;
-  assignee: string;
-  taskLabel: string;
+type AdjustApiSuggestion = {
+  type: "swap" | "share" | "reallocate" | "keep";
+  summary: string;
+  reasoning: string;
+  involvedPeople: string[];
+  involvedTaskIds: number[];
+  involvedTaskTitles: string[];
+  suggestedTargetTaskId: number;
+  suggestedTargetTaskTitle: string;
+  suggestedTargetUser: string;
+  message: string;
+  confidence: number;
 };
+
+function toUiSuggestion(
+  suggestion: AdjustApiSuggestion,
+  currentTimeline: TimelineResponse,
+): AdjustSuggestionResponse {
+  const message =
+    typeof suggestion.message === "string" && suggestion.message.trim()
+      ? suggestion.message.trim()
+      : "AI returned a negotiation suggestion.";
+
+  return {
+    suggestionTitle: "AI Suggestion:",
+    suggestionBody: message,
+    coordinationNote: "",
+    affectedTeammates: Array.isArray(suggestion.involvedPeople)
+      ? suggestion.involvedPeople
+      : [],
+    assigneeNote: undefined,
+    adjustedTimeline: currentTimeline,
+  };
+}
 
 export default function HomePage() {
   const [assignment, setAssignment] = useState(
     "Develop a marketing and launch plan for a new student-focused campus fitness app.",
   );
+  const [projectDueDate, setProjectDueDate] = useState("");
+  const [selectedMembers, setSelectedMembers] = useState<TeamMember[]>(
+    DEFAULT_SELECTED_MEMBERS,
+  );
+  const [planNeedsRefresh, setPlanNeedsRefresh] = useState(false);
   const [timeline, setTimeline] = useState<TimelineResponse | null>(null);
+  const [timelineDbContext, setTimelineDbContext] =
+    useState<TimelineDbContext | null>(null);
   const [isAdjustMode, setIsAdjustMode] = useState(false);
-  const [selectedTask, setSelectedTask] = useState<SelectedTask | null>(null);
+  const [selectedTask, setSelectedTask] =
+    useState<SelectedTimelineTask | null>(null);
   const [isGenerating, setIsGenerating] = useState(false);
+  const [isLoadingSupabase, setIsLoadingSupabase] = useState(false);
   const [isAdjusting, setIsAdjusting] = useState(false);
   const [error, setError] = useState("");
+  const [supabaseError, setSupabaseError] = useState("");
   const [adjustError, setAdjustError] = useState("");
   const [pendingSuggestion, setPendingSuggestion] =
     useState<AdjustSuggestionResponse | null>(null);
@@ -33,6 +82,7 @@ export default function HomePage() {
   async function handleGenerateTimeline() {
     setIsGenerating(true);
     setError("");
+    setSupabaseError("");
 
     try {
       const response = await fetch("/api/generate-timeline", {
@@ -40,7 +90,13 @@ export default function HomePage() {
         headers: {
           "Content-Type": "application/json",
         },
-        body: JSON.stringify({ assignment }),
+        body: JSON.stringify({
+          assignment,
+          assignmentText: assignment,
+          due_date: projectDueDate || null,
+          projectDueDate: projectDueDate || null,
+          selectedMembers,
+        }),
       });
 
       const data = (await response.json()) as
@@ -60,6 +116,8 @@ export default function HomePage() {
       }
 
       setTimeline(data);
+      setTimelineDbContext(null);
+      setPlanNeedsRefresh(false);
       setIsAdjustMode(false);
       setSelectedTask(null);
       setPendingSuggestion(null);
@@ -71,8 +129,34 @@ export default function HomePage() {
     }
   }
 
-  async function handleAdjustTasks(feedback: string) {
-    if (!timeline || !selectedTask) {
+  async function handleLoadSupabaseTimeline() {
+    setIsLoadingSupabase(true);
+    setSupabaseError("");
+
+    try {
+      const result = await fetchProjectTimelineFromSupabase(1);
+
+      setTimeline(result.timeline);
+      setTimelineDbContext(result.dbContext);
+      setProjectDueDate(result.dbContext.projectDueDate ?? "");
+      setPlanNeedsRefresh(false);
+      setIsAdjustMode(false);
+      setSelectedTask(null);
+      setPendingSuggestion(null);
+      setAiHistory([]);
+    } catch (loadError) {
+      const message =
+        loadError instanceof Error
+          ? loadError.message
+          : "Could not load project timeline from Supabase.";
+      setSupabaseError(message);
+    } finally {
+      setIsLoadingSupabase(false);
+    }
+  }
+
+  async function handleAdjustTasks(userIntent: string) {
+    if (!selectedTask) {
       setAdjustError("Please click one of your bold tasks first.");
       return;
     }
@@ -81,22 +165,36 @@ export default function HomePage() {
     setAdjustError("");
 
     try {
+      console.log("\n[Adjust][selected-task]", selectedTask);
+
+      const adjustmentPayload = {
+        userIntent,
+        projectId: timelineDbContext?.projectId ?? selectedTask.project_id,
+        selectedTask: {
+          id: selectedTask.id,
+          project_id: selectedTask.project_id,
+          phase_id: selectedTask.phase_id,
+          assignee_id: selectedTask.assignee_id,
+          assignee_name: selectedTask.assignee_name,
+          title: selectedTask.title,
+          due_date: selectedTask.due_date,
+        },
+        allTasks: timelineDbContext?.allTasks ?? [],
+        allUsers: timelineDbContext?.allUsers ?? [],
+      };
+
+      console.log("\n[Adjust][frontend-payload]", adjustmentPayload);
+
       const response = await fetch("/api/adjust-tasks", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
         },
-        body: JSON.stringify({
-          feedback,
-          timeline,
-          selectedStepIndex: selectedTask.stepIndex,
-          selectedAssignee: selectedTask.assignee,
-          selectedTaskLabel: selectedTask.taskLabel,
-        }),
+        body: JSON.stringify(adjustmentPayload),
       });
 
       const data = (await response.json()) as
-        | AdjustSuggestionResponse
+        | AdjustApiSuggestion
         | { error: string };
 
       if (!response.ok) {
@@ -111,12 +209,20 @@ export default function HomePage() {
         return;
       }
 
-      setPendingSuggestion(data);
+      if (!timeline) {
+        setAdjustError("Timeline context is missing. Please reload and try again.");
+        return;
+      }
+
+      setPendingSuggestion(toUiSuggestion(data, timeline));
       setAiHistory((current) => [
         ...current,
         {
-          userMessage: feedback,
-          aiSuggestion: data.suggestionBody,
+          userMessage: userIntent,
+          aiSuggestion:
+            typeof data.message === "string" && data.message.trim()
+              ? data.message
+              : "AI returned a negotiation suggestion.",
         },
       ]);
     } catch {
@@ -128,12 +234,21 @@ export default function HomePage() {
 
   function handleCloseTimeline() {
     setTimeline(null);
+    setTimelineDbContext(null);
+    setPlanNeedsRefresh(false);
     setError("");
     setAdjustError("");
     setIsAdjustMode(false);
     setSelectedTask(null);
     setPendingSuggestion(null);
     setAiHistory([]);
+  }
+
+  function handleSelectedMembersChange(nextMembers: TeamMember[]) {
+    setSelectedMembers(nextMembers);
+    if (timeline) {
+      setPlanNeedsRefresh(true);
+    }
   }
 
   return (
@@ -144,10 +259,18 @@ export default function HomePage() {
         <div className="flex min-h-[680px] min-w-0 flex-1 flex-col justify-between gap-12">
           <AssignmentForm
             assignment={assignment}
+            projectDueDate={projectDueDate}
+            selectedMembers={selectedMembers}
+            planNeedsRefresh={planNeedsRefresh}
             isLoading={isGenerating}
+            isSupabaseLoading={isLoadingSupabase}
             error={error}
+            supabaseError={supabaseError}
             onAssignmentChange={setAssignment}
+            onProjectDueDateChange={setProjectDueDate}
+            onSelectedMembersChange={handleSelectedMembersChange}
             onSubmit={handleGenerateTimeline}
+            onLoadFromSupabase={handleLoadSupabaseTimeline}
           />
         </div>
 

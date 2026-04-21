@@ -27,16 +27,18 @@ export function logGeneratedTimeline(payload: {
 
 export function logAdjustSuggestion(payload: {
   mode: string;
-  feedback: string;
+  userIntent: string;
   selectedTaskLabel: string;
   suggestion: AdjustSuggestionResponse;
 }) {
   console.log("\n[AI][adjust-tasks]");
   console.log("mode:", payload.mode);
   console.log("selectedTaskLabel:", payload.selectedTaskLabel);
-  console.log("feedback:", payload.feedback);
+  console.log("userIntent:", payload.userIntent);
   console.log("suggestionTitle:", payload.suggestion.suggestionTitle);
   console.log("suggestionBody:", payload.suggestion.suggestionBody);
+  console.log("coordinationNote:", payload.suggestion.coordinationNote);
+  console.log("affectedTeammates:", payload.suggestion.affectedTeammates);
   console.log("assigneeNote:", payload.suggestion.assigneeNote);
   console.log("adjustedTimelineTitle:", payload.suggestion.adjustedTimeline.title);
   console.log("adjustedSteps:", formatSteps(payload.suggestion.adjustedTimeline));
